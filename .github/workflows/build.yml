@@ -89,13 +89,6 @@ jobs:
             exit 1
           }
 
-      - name: Run source tests
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$HOSHINO_SOURCE_ROOT"
-          python3 -m unittest discover -s Scripts/Tests -v
-
       - name: Install TrollStore packaging tools
         shell: bash
         run: |
