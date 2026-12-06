@@ -5,6 +5,7 @@ on:
     paths:
       - "Hoshino.zip"
       - ".github/workflows/Hoshino-build.yml"
+      - ".github/workflows/build.yml"
   workflow_dispatch:
 
 permissions:
@@ -59,7 +60,7 @@ jobs:
           echo "Verified project: $source_root/Hoshino.xcodeproj"
           echo "HOSHINO_SOURCE_ROOT=$source_root" >> "$GITHUB_ENV"
 
-      - name: Select installed Xcode 27.x and verify iOS SDK
+      - name: Select installed Xcode 27.x compiler toolchain
         shell: bash
         run: |
           set -euo pipefail
@@ -71,23 +72,47 @@ jobs:
             exit 1
           fi
 
-          # Do not pin a patch-level app path: GitHub updates the Xcode image.
+          # Pin the compiler toolchain family, but do not use its bundled iOS
+          # SDK. The TrollStore build supplies iPhoneOS16.5.sdk separately.
           xcode_app="$(printf '%s\n' "${xcode_apps[@]}" | sort -V | tail -n 1)"
           export DEVELOPER_DIR="$xcode_app/Contents/Developer"
           sudo xcode-select -s "$DEVELOPER_DIR"
           xcodebuild -version
+          swift --version
           xcode_version="$(xcodebuild -version | awk '/^Xcode / { print $2; exit }')"
           [[ "$xcode_version" == 27.* ]] || {
             echo "::error::Expected Xcode 27.x, selected $xcode_version."
             exit 1
           }
 
-          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
-          echo "Selected iPhoneOS SDK: $sdk_version"
-          python3 -c 'import sys; v=tuple(map(int,sys.argv[1].split("."))); sys.exit(0 if v >= (27,1) else 1)' "$sdk_version" || {
-            echo "::error::Hoshino requires iPhoneOS SDK 27.1 or newer; found $sdk_version."
+      - name: Download and verify Theos iOS 16.5 SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$HOSHINO_SOURCE_ROOT"
+          sdk_dir="$HOSHINO_SOURCE_ROOT/iPhoneOS16.5.sdk"
+          sdk_archive="$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz"
+          sdk_extract="$RUNNER_TEMP/theos-ios16.5-sdk"
+          sdk_url="https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz"
+
+          rm -rf "$sdk_dir" "$sdk_extract"
+          mkdir -p "$sdk_extract"
+          echo "Downloading iPhoneOS16.5.sdk from Theos: $sdk_url"
+          curl --fail --location --retry 3 --connect-timeout 20 --max-time 900 \
+            "$sdk_url" --output "$sdk_archive"
+          tar -tJf "$sdk_archive" >/dev/null
+          tar -xJf "$sdk_archive" -C "$sdk_extract"
+
+          sdk_candidate="$(find "$sdk_extract" -type d -name 'iPhoneOS16.5.sdk' -prune -print -quit)"
+          if [[ -z "$sdk_candidate" ]]; then
+            echo "::error::Theos archive does not contain iPhoneOS16.5.sdk."
+            find "$sdk_extract" -maxdepth 4 -print
             exit 1
-          }
+          fi
+          python3 Scripts/verify-ios-sdk.py "$sdk_candidate"
+          mv "$sdk_candidate" "$sdk_dir"
+          python3 Scripts/verify-ios-sdk.py "$sdk_dir"
+          echo "Verified Theos TrollStore device SDK: $sdk_dir"
 
       - name: Install TrollStore packaging tools
         shell: bash
@@ -105,7 +130,9 @@ jobs:
           version="$(make --no-print-directory print-version)"
           build_number="$(( GITHUB_RUN_NUMBER + 100 ))"
           make set-version VERSION="$version" BUILD="$build_number"
-          make tipa DERIVED_DATA="$RUNNER_TEMP/hoshino-derived-data"
+          make tipa \
+            DERIVED_DATA="$RUNNER_TEMP/hoshino-derived-data" \
+            IOS_SDK_DIR="$HOSHINO_SOURCE_ROOT/iPhoneOS16.5.sdk"
 
           tipa_path="$(make --no-print-directory print-tipa-path)"
           test -f "$tipa_path" || {
