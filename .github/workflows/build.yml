@@ -85,34 +85,17 @@ jobs:
             exit 1
           }
 
-      - name: Download Theos iOS 16.5 SDK asset and verify its metadata
+      - name: Download and install Theos iOS 16.5 SDK into Xcode
         shell: bash
         run: |
           set -euo pipefail
           cd "$HOSHINO_SOURCE_ROOT"
-          sdk_dir="$HOSHINO_SOURCE_ROOT/iPhoneOS16.5.sdk"
-          sdk_archive="$RUNNER_TEMP/iPhoneOS16.5.sdk.tar.xz"
-          sdk_extract="$RUNNER_TEMP/theos-ios16.5-sdk"
-          sdk_url="https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS16.5.sdk.tar.xz"
-
-          rm -rf "$sdk_dir" "$sdk_extract"
-          mkdir -p "$sdk_extract"
-          echo "Downloading iPhoneOS16.5.sdk from Theos: $sdk_url"
-          curl --fail --location --retry 3 --connect-timeout 20 --max-time 900 \
-            "$sdk_url" --output "$sdk_archive"
-          tar -tJf "$sdk_archive" >/dev/null
-          tar -xJf "$sdk_archive" -C "$sdk_extract"
-
-          sdk_candidate="$(find "$sdk_extract" -type d -name 'iPhoneOS16.5.sdk' -prune -print -quit)"
-          if [[ -z "$sdk_candidate" ]]; then
-            echo "::error::Theos archive does not contain iPhoneOS16.5.sdk."
-            find "$sdk_extract" -maxdepth 4 -print
-            exit 1
-          fi
-          python3 Scripts/verify-ios-sdk.py "$sdk_candidate"
-          mv "$sdk_candidate" "$sdk_dir"
-          python3 Scripts/verify-ios-sdk.py "$sdk_dir"
-          echo "Verified official Theos iPhoneOS16.5.sdk asset: $sdk_dir"
+          developer_dir="$(xcode-select -p)"
+          sdk_dir="$developer_dir/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS16.5.sdk"
+          echo "IOS_SDK_DIR=$sdk_dir" >> "$GITHUB_ENV"
+          IOS_SDK_DIR="$sdk_dir" make prepare-sdk
+          test -d "$sdk_dir"
+          echo "Theos iPhoneOS16.5.sdk installed in Xcode: $sdk_dir"
 
       - name: Install TrollStore packaging tools
         shell: bash
@@ -132,7 +115,7 @@ jobs:
           make set-version VERSION="$version" BUILD="$build_number"
           make tipa \
             DERIVED_DATA="$RUNNER_TEMP/hoshino-derived-data" \
-            IOS_SDK_DIR="$HOSHINO_SOURCE_ROOT/iPhoneOS16.5.sdk"
+            IOS_SDK_DIR="$IOS_SDK_DIR"
 
           tipa_path="$(make --no-print-directory print-tipa-path)"
           test -f "$tipa_path" || {
