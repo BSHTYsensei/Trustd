@@ -75,7 +75,9 @@ jobs:
           # Pin the compiler toolchain family, but do not use its bundled iOS
           # SDK. The TrollStore build supplies iPhoneOS16.5.sdk separately.
           xcode_app="$(printf '%s\n' "${xcode_apps[@]}" | sort -V | tail -n 1)"
-          export DEVELOPER_DIR="$xcode_app/Contents/Developer"
+          DEVELOPER_DIR="$xcode_app/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR
           sudo xcode-select -s "$DEVELOPER_DIR"
           xcodebuild -version
           swift --version
@@ -90,11 +92,17 @@ jobs:
         run: |
           set -euo pipefail
           cd "$HOSHINO_SOURCE_ROOT"
-          developer_dir="$(xcode-select -p)"
+          developer_dir="${DEVELOPER_DIR:-$(xcode-select -p)}"
           sdk_dir="$developer_dir/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS16.5.sdk"
           echo "IOS_SDK_DIR=$sdk_dir" >> "$GITHUB_ENV"
           IOS_SDK_DIR="$sdk_dir" make prepare-sdk
-          test -d "$sdk_dir"
+          test -d "$sdk_dir" || {
+            echo "::error::Theos SDK was not installed at the exact path used by Makefile: $sdk_dir"
+            find "$developer_dir/Platforms/iPhoneOS.platform/Developer/SDKs" -maxdepth 1 -mindepth 1 -type d -print || true
+            exit 1
+          }
+          test -f "$sdk_dir/SDKSettings.plist"
+          test -f "$sdk_dir/System/Library/Frameworks/UIKit.framework/Headers/UIKit.h"
           echo "Theos iPhoneOS16.5.sdk installed in Xcode: $sdk_dir"
 
       - name: Install TrollStore packaging tools
@@ -110,6 +118,13 @@ jobs:
         run: |
           set -euo pipefail
           cd "$HOSHINO_SOURCE_ROOT"
+          expected_sdk_dir="$DEVELOPER_DIR/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS16.5.sdk"
+          [[ "$IOS_SDK_DIR" == "$expected_sdk_dir" && -d "$IOS_SDK_DIR" ]] || {
+            echo "::error::IOS_SDK_DIR does not match the installed Theos SDK path."
+            echo "Expected: $expected_sdk_dir"
+            echo "Actual:   ${IOS_SDK_DIR:-<unset>}"
+            exit 1
+          }
           version="$(make --no-print-directory print-version)"
           build_number="$(( GITHUB_RUN_NUMBER + 100 ))"
           make set-version VERSION="$version" BUILD="$build_number"
