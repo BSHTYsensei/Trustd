@@ -75,10 +75,11 @@ jobs:
           # Pin the compiler toolchain family, but do not use its bundled iOS
           # SDK. The TrollStore build supplies iPhoneOS16.5.sdk separately.
           xcode_app="$(printf '%s\n' "${xcode_apps[@]}" | sort -V | tail -n 1)"
-          DEVELOPER_DIR="$xcode_app/Contents/Developer"
+          sudo xcode-select -s "$xcode_app/Contents/Developer"
+          # Resolve symlinks once so SDK install and xcodebuild use one exact path.
+          DEVELOPER_DIR="$(cd "$(xcode-select -p)" && pwd -P)"
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           export DEVELOPER_DIR
-          sudo xcode-select -s "$DEVELOPER_DIR"
           xcodebuild -version
           swift --version
           xcode_version="$(xcodebuild -version | awk '/^Xcode / { print $2; exit }')"
@@ -86,6 +87,16 @@ jobs:
             echo "::error::Expected Xcode 27.x, selected $xcode_version."
             exit 1
           }
+
+      - name: Remove unavailable CoreSimulator devices
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Unavailable simulator devices before cleanup:"
+          xcrun simctl list devices unavailable || true
+          xcrun simctl delete unavailable
+          echo "Unavailable simulator devices after cleanup:"
+          xcrun simctl list devices unavailable
 
       - name: Download and install Theos iOS 16.5 SDK into Xcode
         shell: bash
@@ -103,7 +114,14 @@ jobs:
           }
           test -f "$sdk_dir/SDKSettings.plist"
           test -f "$sdk_dir/System/Library/Frameworks/UIKit.framework/Headers/UIKit.h"
+          # Xcode 27.2 normally refuses SDKs older than 27.2. Relax the
+          # ephemeral runner's platform acceptance floor to the official
+          # Theos SDK's real 16.4 metadata; never rewrite the SDK itself.
+          sudo python3 Scripts/enable-legacy-ios-sdk.py "$DEVELOPER_DIR" "$sdk_dir"
           echo "Theos iPhoneOS16.5.sdk installed in Xcode: $sdk_dir"
+          xcodebuild -showsdks
+          # This command fails immediately if DVTSDK still refuses the custom SDK.
+          xcodebuild -version -sdk "$sdk_dir"
 
       - name: Install TrollStore packaging tools
         shell: bash
