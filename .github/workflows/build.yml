@@ -1,3 +1,10 @@
+# Hoshino TrollStore TIPA — copy this file into your repository's
+# .github/workflows/build.yml. It compiles Hoshino.zip (repo root), runs the
+# full no-device test suite automatically as part of `make tipa` (macOS unit
+# tests + the TrollStore-version simulator matrix), packages the .tipa only
+# after every test passes, and uploads screenshots / crash reports alongside
+# the artifact.
+
 name: Hoshino TrollStore TIPA
 
 on:
@@ -146,6 +153,9 @@ jobs:
           version="$(make --no-print-directory print-version)"
           build_number="$(( GITHUB_RUN_NUMBER + 100 ))"
           make set-version VERSION="$version" BUILD="$build_number"
+          # `make tipa` = compile → post-build tests (macOS unit tests +
+          # TrollStore-version simulator matrix on iPhone and iPad) → package.
+          # A test failure fails this step, before any artifact is produced.
           make tipa \
             DERIVED_DATA="$RUNNER_TEMP/hoshino-derived-data" \
             IOS_SDK_DIR="$IOS_SDK_DIR"
@@ -168,6 +178,18 @@ jobs:
 
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
           cp "$tipa_path" "$GITHUB_WORKSPACE/artifacts/"
+
+      # Test evidence travels with the run even when tests failed and no
+      # .tipa was produced: per-version screenshots and any crash reports.
+      - name: Upload simulator test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoshino-SimMatrix-${{ github.sha }}
+          path: ${{ env.HOSHINO_SOURCE_ROOT }}/build/TestResults/simulator-matrix/
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Upload TIPA artifact
         uses: actions/upload-artifact@v4
         with:
